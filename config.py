@@ -21,7 +21,9 @@ class Settings:
     navigation_timeout_ms: int = 30_000
     navigation_retries: int = 3
     poll_ms: int = 400
-    max_questions: int = 50
+    min_questions: int = 30
+    max_questions: int = 40
+    thinking_delay_seconds: float = 10.0
     feedback_wait_seconds: float = 5.0
     solver_entry_point: str = ""
     solver_timeout_seconds: float = 60.0
@@ -47,7 +49,9 @@ def load_settings(path: Path = ROOT / "config.toml") -> Settings:
             navigation_timeout_ms=int(browser.get("navigation_timeout_ms", 30_000)),
             navigation_retries=int(browser.get("navigation_retries", 3)),
             poll_ms=int(companion.get("poll_ms", 400)),
-            max_questions=int(companion.get("max_questions", 50)),
+            min_questions=int(companion.get("min_questions", 30)),
+            max_questions=int(companion.get("max_questions", 40)),
+            thinking_delay_seconds=float(companion.get("thinking_delay_seconds", 10)),
             feedback_wait_seconds=float(companion.get("feedback_wait_seconds", 5)),
             solver_entry_point=solver.get("entry_point", ""),
             solver_timeout_seconds=float(solver.get("timeout_seconds", 60)),
@@ -56,8 +60,12 @@ def load_settings(path: Path = ROOT / "config.toml") -> Settings:
         )
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise ConfigError(f"Cannot load {path}: {exc}") from exc
-    if settings.poll_ms < 50 or settings.navigation_retries < 1 or settings.max_questions < 0:
-        raise ConfigError("poll_ms must be >= 50, navigation_retries >= 1, max_questions >= 0")
+    if settings.poll_ms < 50 or settings.navigation_retries < 1:
+        raise ConfigError("poll_ms must be >= 50 and navigation_retries >= 1")
+    if not 1 <= settings.min_questions <= settings.max_questions:
+        raise ConfigError("min_questions must be at least 1 and no larger than max_questions")
+    if not 0 <= settings.thinking_delay_seconds <= 600:
+        raise ConfigError("thinking_delay_seconds must be from 0 to 600")
     return settings
 
 

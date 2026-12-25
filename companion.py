@@ -14,6 +14,7 @@ from controls import ConsoleInput, Controller, RunState
 from models import PageSnapshot, PageState, Submission
 from portal_inspector import inspect_page
 from question_extractor import read_page
+from session import SessionStats, choose_limit
 from solver import Solution, Solver, SolverError, answer_keys, explain_async
 from storage import Storage
 
@@ -26,6 +27,8 @@ class _Job:
     attempt_id: int
     submission: Submission
     future: Future[Solution]
+    show_at: float  # end of the user's thinking time
+    solution: Solution | None = None
     started: float = field(default_factory=time.monotonic)
 
 
@@ -35,7 +38,9 @@ class Companion:
         self.settings, self.selectors = settings, selectors
         self.browser, self.storage, self.solver, self.console = browser, storage, solver, console
         self.controller = Controller()
-        self.answered = 0
+        self.limit = choose_limit(settings.min_questions, settings.max_questions)  # fixed for this session
+        self.session_id: int | None = None
+        self._limit_reached = False
         self.snapshot = PageSnapshot(PageState.UNKNOWN)
         self._ack: list[str] = []
         self._jobs: list[_Job] = []
@@ -45,23 +50,52 @@ class Companion:
         self._logged_in = False
         self._last_save = 0.0
 
+    @property
+    def stats(self) -> SessionStats | None:
+        return None if self.session_id is None else self.storage.session_stats(self.session_id)
+
+    @property
+    def answered(self) -> int:
+        """Different questions answered in this session."""
+        stats = self.stats
+        return stats.unique if stats else 0
+
     def run(self) -> None:
         print(HELP)
+        print(f"Session limit: {self.limit} questions")
         print("Log in in the browser window, open a question, then type: "
               + ("start" if self.selectors.ready else "inspect"))
+        reason = "error"
+        try:
+            reason = self._loop()
+            self._finish_jobs()
+        except KeyboardInterrupt:
+            reason = "interrupted"
+            raise
+        finally:
+            self._end(reason)
+
+    def _loop(self) -> str:
+        """Poll until the session is over and return why it ended."""
         while self.controller.state is not RunState.STOPPED:
             page = self.browser.page
             if page is None:
                 log.info("The browser window was closed")
-                break
+                return "browser closed"
             try:
                 self.tick()
                 page.wait_for_timeout(self.settings.poll_ms)
             except PlaywrightError as exc:
                 log.warning("Browser hiccup, retrying: %s", exc.message.splitlines()[0])
                 time.sleep(self.settings.poll_ms / 1000)
-        self._finish_jobs()
-        print(f"Stopped. {self.answered} question(s) recorded this session.")
+        return "question limit reached" if self._limit_reached else "stopped by user"
+
+    def _end(self, reason: str) -> None:
+        if self.session_id is None:
+            print("Stopped. No session was started.")
+            return
+        self.storage.end_session(self.session_id, reason)
+        print(self.storage.session_stats(self.session_id).summary())
 
     def tick(self) -> None:
         """One polling step."""
@@ -77,13 +111,14 @@ class Companion:
         if self.controller.state is not RunState.RUNNING:
             return  # answers given while paused stay queued in the tab until resume
         for submission in self.snapshot.submissions:
-            if self.settings.max_questions and self.answered >= self.settings.max_questions:
+            if self.answered >= self.limit:
                 break
             self._record(submission)
         self._capture_feedback()
         self._announce_question()
-        if self.settings.max_questions and self.answered >= self.settings.max_questions and not self._feedback:
-            log.info("Question limit reached (%d)", self.settings.max_questions)
+        if self.answered >= self.limit and not self._feedback:
+            log.info("Session limit reached (%d questions)", self.limit)
+            self._limit_reached = True
             self.controller.apply("stop")
 
     def handle(self, line: str) -> None:
@@ -92,6 +127,8 @@ class Companion:
             if command == "start" and not self.selectors.ready:
                 print("No selectors yet. Open a question and type: inspect")
             elif self.controller.apply(command):
+                if command == "start":
+                    self.session_id = self.storage.start_session(self.limit)
                 log.info("State: %s", self.controller.state.value)
             else:
                 print(f"Cannot {command} while {self.controller.state.value}.")
@@ -102,9 +139,10 @@ class Companion:
                 inspect_page(page, self.selectors, self.console.ask,
                              self.settings.data_dir / "inspection.json", self.settings.selectors_path)
         elif command == "status":
-            limit = self.settings.max_questions or "no limit"
             print(f"State: {self.controller.state.value} | page: {self.snapshot.state.value} | "
-                  f"recorded: {self.answered} (limit: {limit}) | waiting for solver: {len(self._jobs)}")
+                  f"waiting to show: {len(self._jobs)}")
+            stats = self.stats
+            print(stats.progress() if stats else f"Session limit: {self.limit} (not started)")
         elif command:
             print(HELP)
 
@@ -139,19 +177,25 @@ class Companion:
             log.info("Question open: %s", question.text.splitlines()[0][:100])
 
     def _record(self, submission: Submission) -> None:
-        saved = self.storage.record(submission)
+        before = self.answered
+        saved = self.storage.record(submission, self.session_id)
         self._ack.append(submission.id)  # removed from the tab only after it is stored
         if saved is None:
             return
         attempt_id, repeated = saved
-        self.answered += 1
         self._last_answered = submission.question.fingerprint
         self._feedback = (attempt_id, time.monotonic() + self.settings.feedback_wait_seconds) \
             if self.selectors.feedback else None
         log.info("Recorded answer %s%s", ",".join(submission.chosen),
                  " (you have answered this question before)" if repeated else "")
+        if stats := self.stats:
+            print(stats.progress() + ("" if stats.unique > before else " (repeat, not counted)"))
         if self.solver:
-            self._jobs.append(_Job(attempt_id, submission, explain_async(self.solver, submission)))
+            delay = self.settings.thinking_delay_seconds
+            self._jobs.append(_Job(attempt_id, submission, explain_async(self.solver, submission),
+                                   show_at=time.monotonic() + delay))
+            if delay:
+                print(f"Think it over: the AI's view appears in {delay:g} seconds, or later if it is slow.")
 
     def _capture_feedback(self) -> None:
         if not self._feedback:
@@ -167,14 +211,18 @@ class Companion:
     def _collect_solutions(self) -> None:
         waiting: list[_Job] = []
         for job in self._jobs:
-            if job.future.done():
+            if job.solution is None and job.future.done():
                 try:
-                    solution = job.future.result()
+                    job.solution = job.future.result()
                 except SolverError as exc:
                     self._fail(job, str(exc))
+                    continue
+                self.storage.save_solution(job.attempt_id, job.solution)  # saved now, shown later
+            if job.solution:
+                if time.monotonic() >= job.show_at:
+                    self._show(job.submission, job.solution)
                 else:
-                    self.storage.save_solution(job.attempt_id, solution)
-                    self._show(job.submission, solution)
+                    waiting.append(job)
             elif time.monotonic() - job.started > self.settings.solver_timeout_seconds:
                 self._fail(job, "The solver timed out")
             else:
@@ -187,7 +235,7 @@ class Companion:
 
     def _finish_jobs(self) -> None:
         if self._jobs:
-            print("Waiting for the solver to finish...")
+            print("Finishing the remaining explanations...")
         while self._jobs:
             self._collect_solutions()
             time.sleep(0.1)

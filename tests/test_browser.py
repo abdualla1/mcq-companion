@@ -22,6 +22,7 @@ def portal():
 
 
 def settings_for(url, tmp_path, **extra):
+    extra.setdefault("thinking_delay_seconds", 0)
     return Settings(start_url=url, headless=True, profile_dir=tmp_path / "profile", data_dir=tmp_path,
                     selectors_path=tmp_path / "selectors.json", **extra)
 
@@ -125,7 +126,7 @@ def test_session_survives_restart(portal, tmp_path):
 
 
 def test_question_limit_stops(portal, tmp_path):
-    settings = settings_for(portal, tmp_path, max_questions=1)
+    settings = settings_for(portal, tmp_path, min_questions=1, max_questions=1)
     storage = Storage(settings.database_path)
     selectors = Selectors(question="form", options="input[type=radio]")
     with BrowserSession(settings) as browser:
@@ -137,5 +138,7 @@ def test_question_limit_stops(portal, tmp_path):
         browser.page.check("input[value='11']")
         browser.page.click("text=Submit Your Answer")
         ticks(app, lambda: app.controller.state.value == "stopped")
+        app.run()  # already stopped: only closes the session
     assert storage.history()[0]["status"] == "pending"
+    assert app.stats.end_reason == "question limit reached" and app.stats.remaining == 0
     storage.close()

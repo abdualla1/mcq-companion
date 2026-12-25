@@ -37,13 +37,38 @@ again if the site changes.
 | `pause` / `resume` | Stop and continue. Answers given while paused are processed on resume, if the tab stays open |
 | `next` | Click "Get Next Question" (refused while the current question is unanswered) |
 | `inspect` | Choose selectors from the current page |
-| `status` | State, page type, count and limit |
+| `status` | State, page type, session limit, progress and questions remaining |
 | `stop` | Save the session and exit |
 
 Other commands:
 
     .venv\Scripts\python main.py history --limit 20
     .venv\Scripts\python main.py solve-pending
+
+## Study sessions
+
+Each run picks a question limit at random and keeps it for the whole session. It is shown
+at launch, and the session is saved once you type `start`.
+
+Settings in `config.toml`, under `[companion]`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `min_questions` | 30 | Lowest possible limit (at least 1) |
+| `max_questions` | 40 | Highest possible limit. Set both to the same number for a fixed limit |
+| `thinking_delay_seconds` | 10 | Shortest wait between submitting your answer and seeing the AI's view (0 to 600) |
+
+- Progress and questions remaining are printed after every answer.
+- Only different questions count. Answering the same one again is saved but not counted,
+  even if its choices are in another order. The count starts fresh each session.
+- The solver works during the delay, so a slow one does not add to it unless it takes longer.
+- At the limit, recording stops, remaining explanations are shown, and the program exits
+  with a summary. `stop`, closing the browser and Ctrl+C also print the summary.
+- `max_questions = 0` no longer means unlimited; use a high number instead.
+
+Limits, start and end times, end reasons and every answer are saved in SQLite as you go, in
+the `sessions` and `attempts` tables. Databases from earlier versions are upgraded
+automatically. A session cut off by a crash is marked `interrupted` at the next `start`.
 
 ## Solver interface
 
@@ -97,6 +122,7 @@ Enable it in `config.toml`:
 | `portal_inspector.py`, `inspector.js` | Derive selectors from the live page |
 | `question_extractor.py`, `page_probe.js` | Read questions, page state and submitted answers |
 | `solver.py` | Solver contract, loading, validation |
+| `session.py` | Question limit, progress and summary |
 | `storage.py` | SQLite history (`data/companion.db`) |
 | `controls.py` | Run states and console input |
 | `config.py`, `models.py`, `logger.py` | Settings, shared types, logging |

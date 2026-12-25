@@ -10,7 +10,9 @@ navigation_retries = 3
 
 [companion]
 poll_ms = 400
-max_questions = 50            # 0 = unlimited
+min_questions = 30            # each session picks a fixed random limit from
+max_questions = 40            # min_questions to max_questions, both included
+thinking_delay_seconds = 10   # wait after you submit before showing the AI's view
 feedback_wait_seconds = 5
 
 [solver]
