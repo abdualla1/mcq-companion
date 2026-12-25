@@ -1,0 +1,20 @@
+# MCQ Companion settings. Paths are relative to this file.
+[portal]
+start_url = "https://pgbot.cu.edu.eg/exam_mcq_w_new/Login.jsp"
+
+[browser]
+channel = "chrome"            # "chrome", "msedge", or "" for Playwright's Chromium
+profile_dir = "browser_profile"
+navigation_timeout_ms = 30000
+navigation_retries = 3
+
+[companion]
+poll_ms = 400
+max_questions = 50            # 0 = unlimited
+feedback_wait_seconds = 5
+
+[solver]
+# "module:function" implementing solve_question(question, options).
+# Empty = answered questions are stored as pending.
+entry_point = ""
+timeout_seconds = 60
