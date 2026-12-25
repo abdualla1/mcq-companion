@@ -9,9 +9,11 @@ It never selects an option or submits an answer. The only thing it clicks is
 
 ## Install
 
-Needs Python 3.11+ and Google Chrome. In PowerShell, from this folder:
+Needs Python 3.11+, Git and Google Chrome. In PowerShell:
 
-    py -3.13 -m venv .venv
+    git clone https://github.com/abdualla1/mcq-companion.git
+    cd mcq-companion
+    py -3 -m venv .venv
     .venv\Scripts\python -m pip install -r requirements.txt
 
 No Chrome? Set `channel = ""` in `config.toml` and run
@@ -50,6 +52,15 @@ Other commands:
 Each run picks a question limit at random and keeps it for the whole session. It is shown
 at launch, and the session is saved once you type `start`.
 
+With a solver configured, one question looks like this in the terminal (log lines left out):
+
+    Session limit: 34 questions
+    Progress: 1/34 questions, 33 remaining
+    Think it over: the AI's view appears in 10 seconds, or later if it is slow.
+
+    You chose B; the solver suggests A (90% confident)
+    SOAP messages are usually carried over HTTP.
+
 Settings in `config.toml`, under `[companion]`:
 
 | Setting | Default | Meaning |
@@ -61,7 +72,7 @@ Settings in `config.toml`, under `[companion]`:
 - Progress and questions remaining are printed after every answer.
 - Only different questions count. Answering the same one again is saved but not counted,
   even if its choices are in another order. The count starts fresh each session.
-- The solver works during the delay, so a slow one does not add to it unless it takes longer.
+- The solver runs during the delay, so you wait longer only if it needs more than the delay.
 - At the limit, recording stops, remaining explanations are shown, and the program exits
   with a summary. `stop`, closing the browser and Ctrl+C also print the summary.
 - `max_questions = 0` no longer means unlimited; use a high number instead.
@@ -69,6 +80,20 @@ Settings in `config.toml`, under `[companion]`:
 Limits, start and end times, end reasons and every answer are saved in SQLite as you go, in
 the `sessions` and `attempts` tables. Databases from earlier versions are upgraded
 automatically. A session cut off by a crash is marked `interrupted` at the next `start`.
+
+## Other settings
+
+| Section | Setting | Default | Meaning |
+|---|---|---|---|
+| `[portal]` | `start_url` | the portal's login page | Page opened when there is no saved session |
+| `[browser]` | `channel` | `"chrome"` | `"chrome"`, `"msedge"`, or `""` for Playwright's Chromium |
+| `[browser]` | `profile_dir` | `"browser_profile"` | Where the browser profile is kept |
+| `[browser]` | `navigation_timeout_ms` | 30000 | Longest wait for a page to load |
+| `[browser]` | `navigation_retries` | 3 | Attempts to open the portal at launch |
+| `[companion]` | `poll_ms` | 400 | How often the page is read (at least 50) |
+| `[companion]` | `feedback_wait_seconds` | 5 | How long to look for the portal's right/wrong message |
+| `[solver]` | `entry_point` | empty | Your solver, as `"module:function"` |
+| `[solver]` | `timeout_seconds` | 60 | Longest wait for the solver |
 
 ## Solver interface
 
@@ -133,6 +158,19 @@ Enable it in `config.toml`:
 share it; delete it to sign out completely. Git ignores it along with `data/`. If the
 project is in a synced folder such as OneDrive, both are uploaded unless you exclude them.
 
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| "Chrome did not start" | Close any Chrome window left open by an earlier run, then try again |
+| "No selectors yet" | Open a question and type `inspect` |
+| Questions are not detected, or the text is wrong | Run `inspect` again and pick another entry. What it found is in `data/inspection.json` |
+| "The portal session ended" | Log in again in the same window; recording continues by itself |
+| No AI view appears | Set `entry_point`. Answers saved without a solver can be processed with `solve-pending` |
+| "Solver failed" | Fix the cause shown, then run `solve-pending` |
+
+More detail is in `data/companion.log`.
+
 ## Limits
 
 - An answer counts as submitted when you click the submit button with an option selected. If
@@ -144,4 +182,5 @@ project is in a synced folder such as OneDrive, both are uploaded unless you exc
 
     .venv\Scripts\python -m pytest
 
-Browser tests use headless Chrome and a local mock site, not the real portal.
+Browser tests use headless Chrome and a local mock site. Only the login page has been checked
+on the real portal, so check the extraction that `inspect` prints on your first run.
